@@ -1,26 +1,48 @@
-console.log("[gg] loaded v2 (profile -> learning)");
+console.log("[gg] loaded v3 (robust guard + modal sim)");
 
 /* ===== config ===== */
 var GGK       = "gg_learn_v1";
-var MODAL_SEL = "div.mandated-info-modal";                                  // the Complete-Your-Profile modal
-var LEARN_SEL = '[id="communities-tabswitcher.learning-btn"] > a > div';    // spotlight target (attr-selector avoids dot escaping)
+var MODAL_SEL = "div.mandated-info-modal";
+var LEARN_SEL = '[id="communities-tabswitcher.learning-btn"] > a > div';
 var TIP_TITLE = "NEXT: LEARNING";
 var TIP_TEXT  = "Head to the Learning tab to start your first course.";
-var LEARN_POLL = 60;   // 60 x 500ms = 30s to find the tab after the modal closes
-
-/* ===== manual hooks (safe to run anytime, any account) ===== */
-window.ggReset     = function () { localStorage.removeItem(GGK); console.log("[gg] reset"); };
-window.ggTestLearn = function () { console.log("[gg] manual test"); showLearnTip(true); };
+var LEARN_POLL = 60;
 
 /* ===== state ===== */
-var seen = false, done = false, gone = null, obs = null;
+var seen = false, done = false, gone = null, obs = null, ggTest = false;
 
+/* ===== manual hooks ===== */
+window.ggReset = function () {
+  localStorage.removeItem(GGK);
+  seen = false; done = false; ggTest = false;
+  if (gone) { clearTimeout(gone); gone = null; }
+  console.log("[gg] reset - reload to re-arm");
+};
+window.ggTestLearn = function () { console.log("[gg] manual tip test"); ggTest = true; showLearnTip(true); };
+window.ggTestModal = function () {
+  console.log("[gg] TEST: simulating full modal flow (no lock, no account cost)");
+  localStorage.removeItem(GGK);
+  seen = false; done = false; ggTest = true;
+  if (gone) { clearTimeout(gone); gone = null; }
+  if (!obs) { obs = new MutationObserver(check); obs.observe(document.body, { childList: true, subtree: true }); }
+  var fake = document.createElement("div");
+  fake.className = "mandated-info-modal";
+  fake.setAttribute("data-gg-fake", "1");
+  fake.style.cssText = "position:fixed;left:-99999px;width:1px;height:1px";
+  document.body.appendChild(fake);
+  check();
+  setTimeout(function () { console.log("[gg] TEST: removing fake modal"); fake.remove(); }, 1500);
+};
+
+/* ===== arm ===== */
 function armModalWatch() {
-  if (localStorage.getItem(GGK)) { console.log("[gg] already completed once - ggReset() to replay"); return; }
+  if (localStorage.getItem(GGK) === "1") { console.log("[gg] already completed once - ggReset() to replay"); return; }
+  var stray = localStorage.getItem(GGK);
+  if (stray !== null) console.log("[gg] ignoring stray value '" + stray + "' (not the done flag)");
   console.log("[gg] armed, watching for profile modal:", MODAL_SEL);
   obs = new MutationObserver(check);
   obs.observe(document.body, { childList: true, subtree: true });
-  check(); // catch it if it's already open
+  check();
 }
 
 function check() {
@@ -29,19 +51,18 @@ function check() {
   if (modal && !seen) {
     seen = true;
     console.log("[gg] profile modal DETECTED", modal);
-    watchImage(modal);
-    watchButton(modal);
+    if (!modal.hasAttribute("data-gg-fake")) { watchImage(modal); watchButton(modal); }
   }
-  if (modal && gone) { clearTimeout(gone); gone = null; }        // re-appeared -> cancel pending close
+  if (modal && gone) { clearTimeout(gone); gone = null; }
 
   if (seen && !modal && !done && !gone) {
-    gone = setTimeout(function () {                              // debounce so a re-render flicker isn't a false close
+    gone = setTimeout(function () {
       gone = null;
-      if (document.querySelector(MODAL_SEL) || done) return;    // came back, abort
+      if (document.querySelector(MODAL_SEL) || done) return;
       done = true;
       if (obs) obs.disconnect();
-      console.log("[gg] profile modal CLOSED -> profile completed");
-      setTimeout(function () { showLearnTip(false); }, 400);
+      console.log("[gg] profile modal CLOSED -> completed" + (ggTest ? " (TEST)" : ""));
+      setTimeout(function () { showLearnTip(ggTest); }, 400);
     }, 600);
   }
 }
@@ -52,18 +73,14 @@ function watchImage(modal) {
     var imgs = modal.querySelectorAll("img");
     for (var j = 0; j < imgs.length; j++) {
       var im = imgs[j];
-      if (im.naturalWidth > 0 && /blob:|data:|http/.test(im.src)) {
-        console.log("[gg] image preview LOADED");
-        clearInterval(iv); return;
-      }
+      if (im.naturalWidth > 0 && /blob:|data:|http/.test(im.src)) { console.log("[gg] image preview LOADED"); clearInterval(iv); return; }
     }
     if (n > 120 || done) clearInterval(iv);
   }, 500);
 }
 
 function watchButton(modal) {
-  var btn = [].slice.call(modal.querySelectorAll("button"))
-              .filter(function (b) { return /complete/i.test(b.textContent); })[0];
+  var btn = [].slice.call(modal.querySelectorAll("button")).filter(function (b) { return /complete/i.test(b.textContent); })[0];
   if (!btn) { console.log("[gg] COMPLETE button not found (non-fatal)"); return; }
   console.log("[gg] COMPLETE button found, disabled=" + btn.disabled);
   var last = btn.disabled, iv = setInterval(function () {
@@ -106,7 +123,7 @@ function paintTip(e, isTest) {
       last = k;
       b.style.top = r.top - 6 + "px"; b.style.left = r.left - 6 + "px";
       b.style.width = r.width + 12 + "px"; b.style.height = r.height + 12 + "px";
-      var y = r.bottom + 14;   // Learning tab sits near the top, so drop the tip below it
+      var y = r.bottom + 14;
       var x = Math.max(12, Math.min(r.left + r.width / 2 - 125, innerWidth - 262));
       t.style.top = y + "px"; t.style.left = x + "px";
     }
@@ -118,7 +135,7 @@ function paintTip(e, isTest) {
     console.log("[gg] learning tip closed:" + why + (isTest ? " (test)" : ""));
     document.removeEventListener("keydown", key);
     b.remove(); t.remove();
-    if (!isTest) localStorage.setItem(GGK, "1");   // lock only on the real run, only after they close it
+    if (!isTest) localStorage.setItem(GGK, "1");
   }
   function key(ev) { if (ev.key === "Escape") end("esc"); }
   document.addEventListener("keydown", key);
